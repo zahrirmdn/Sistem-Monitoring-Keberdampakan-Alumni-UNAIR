@@ -1,0 +1,17 @@
+# Virtual environment
+venv/
+
+# Environment variables (contains API tokens!)
+.env
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# HuggingFace model cache
+.cache/
+
+# OS files
+.DS_Store
+Thumbs.db

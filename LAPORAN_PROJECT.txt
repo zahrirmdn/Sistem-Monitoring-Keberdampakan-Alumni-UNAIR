@@ -1,0 +1,155 @@
+================================================================================
+LAPORAN PROJECT: SISTEM MONITORING KEBERDAMPAKAN ALUMNI UNAIR
+Media Monitoring & Sentiment Analysis Dashboard — MVP
+Tanggal: 24 Juni 2026
+================================================================================
+
+1. DESKRIPSI PROJECT
+--------------------
+Project ini adalah dashboard berbasis web untuk memonitor kehadiran alumni
+Universitas Airlangga (UNAIR) di media berita Indonesia dan media sosial (X/Twitter).
+Sistem melakukan scraping (Hybrid) dari Google News dan Twitter via Apify,
+mengekstrak nama-nama alumni yang disebut menggunakan Named Entity Recognition (NER),
+lalu mengklasifikasi sentimen setiap berita/cuitan (Positif, Netral, atau Negatif).
+Hasilnya ditampilkan dalam dashboard interaktif Streamlit dengan chart dan tabel.
+
+2. TECH STACK
+-------------
+- Python 3.9.6 (macOS, via virtual environment)
+- Streamlit >= 1.35.0 (web dashboard)
+- Pandas >= 2.0.0 (manipulasi data)
+- GoogleNews >= 1.6.14 (scraping berita)
+- apify-client >= 1.6.0 (scraping Twitter/X)
+- python-dotenv >= 1.0.0 (manajemen kredensial)
+- Transformers >= 4.38.0 (HuggingFace NER & Sentiment model)
+- PyTorch >= 2.1.0 (backend deep learning)
+- SentencePiece >= 0.2.0 (tokenizer XLM-RoBERTa)
+- Plotly >= 5.18.0 (visualisasi chart interaktif)
+- spaCy (opsional, sebagai alternatif NER)
+
+3. STRUKTUR FILE
+----------------
+Sistem Monitoring Keberdampakan Alumni UNAIR/
+├── venv/                  -> Python virtual environment
+├── requirements.txt       -> Daftar dependency
+├── .env                   -> File kredensial (APIFY_API_TOKEN)
+├── scraper.py             -> Modul scraping Google News & Twitter/X (Hybrid)
+├── nlp_processor.py       -> Modul NLP (NER + Sentiment Analysis)
+├── app.py                 -> Dashboard Streamlit (entry point)
+└── LAPORAN_PROJECT.txt    -> File ini
+
+4. DETAIL MODUL
+---------------
+
+4.1 scraper.py (Data Pulling Module)
+- Class: NewsScraper & TwitterScraper (menggunakan api-ninja/x-twitter-advanced-search)
+- Fungsi Utama: fetch_hybrid_data() menggabungkan hasil News dan Twitter
+- Keywords target: "Alumni UNAIR" dan "Lulusan Universitas Airlangga"
+- Output: pandas DataFrame schema terpadu (title_or_text, date, source, link)
+- Fitur: 
+  • Fallback/Graceful degradation: Jika .env (APIFY_API_TOKEN) kosong, 
+    sistem hanya mengambil data dari Google News tanpa crash.
+  • Deduplikasi otomatis dari setiap source.
+
+4.2 nlp_processor.py (NLP Module)
+
+Named Entity Recognition (NER):
+- Strategi bertingkat: (1) spaCy xx_ent_wiki_sm jika terinstal, (2) HuggingFace
+  Davlan/xlm-roberta-base-ner-hrl sebagai fallback utama, (3) return list kosong
+  jika semua gagal
+- Entity target: PER (Person)
+- Tokenizer menggunakan use_fast=False (workaround bug transformers >= 4.45)
+- Device: CPU (device=-1), menghindari bug MPS Apple Silicon
+
+Sentiment Analysis:
+- Model: w11wo/indonesian-roberta-base-sentiment-classifier (IndoRoBERTa)
+- Output: "Positive", "Neutral", "Negative", atau "Unknown"
+- Device: CPU (device=-1)
+
+Fungsi utama:
+- extract_persons(text) -> list of string nama
+- analyse_sentiment(text) -> string sentimen
+- process_dataframe(df) -> DataFrame + kolom mentioned_alumni dan sentiment
+
+Optimasi:
+- Lazy loading: model di-load sekali saat pertama dipanggil, cached di RAM
+- Failure caching: sentinel _FAILED mencegah retry berulang jika load gagal
+
+4.3 app.py (Streamlit Dashboard)
+- Layout wide dengan custom CSS dark theme premium
+- Sidebar: pilihan time range (7d/14d/30d) dan tombol Fetch Latest Data
+- 4 seksi utama:
+  (a) Key Metrics: 3 metric cards (total artikel, unique alumni, sentimen dominan)
+  (b) Alumni Leaderboard: Plotly horizontal bar chart top 5 alumni paling sering disebut
+  (c) Sentiment Distribution: Plotly donut chart distribusi Positif/Netral/Negatif
+  (d) Raw Data: tabel lengkap dengan link, nama alumni, dan sentimen
+- State management via st.session_state untuk persist data antar rerun
+- Pipeline status via st.status dengan progress per fase
+
+5. ALUR DATA (PIPELINE)
+------------------------
+(Google News API + Apify Twitter API) --> scraper.py (fetch hybrid)
+    --> pandas DataFrame (title_or_text, date, source, link)
+        --> nlp_processor.py
+            --> NER: extract nama alumni dari teks (HuggingFace XLM-RoBERTa)
+            --> Sentiment: klasifikasi sentimen (IndoRoBERTa)
+        --> DataFrame + kolom mentioned_alumni dan sentiment
+            --> app.py (Streamlit Dashboard)
+                --> Metrics, Data Source Distribution Chart, Leaderboard, Tabel
+
+6. BUG YANG DITEMUKAN DAN DIPERBAIKI
+-------------------------------------
+Bug 1: pip/python not found
+- Penyebab: macOS hanya menyediakan python3/pip3, bukan python/pip
+- Fix: buat virtual environment via python3 -m venv venv
+
+Bug 2: spaCy gagal install
+- Penyebab: spaCy >= 3.8 membutuhkan Python >= 3.10, user punya Python 3.9
+- Fix: jadikan spaCy opsional, andalkan HuggingFace sebagai fallback
+
+Bug 3: NER error "'NoneType' object has no attribute 'endswith'"
+- Penyebab: fast tokenizer XLM-RoBERTa crash di transformers >= 4.45
+- Fix: gunakan AutoTokenizer.from_pretrained(..., use_fast=False) dan
+  install sentencepiece sebagai dependency tambahan
+
+Bug 4: Sentiment error "Cannot copy out of meta tensor"
+- Penyebab: PyTorch auto-detect MPS (Apple Silicon GPU) tapi model
+  tidak kompatibel dengan MPS backend
+- Fix: tambah device=-1 pada pipeline() untuk force CPU
+
+Bug 5: Error spam di log (retry setiap artikel)
+- Penyebab: loader mencoba ulang setiap kali .apply() dipanggil karena
+  global variable tetap None setelah gagal
+- Fix: tambah sentinel _FAILED untuk cache kegagalan secara permanen,
+  sehingga hanya log error sekali lalu skip
+
+7. STATUS SAAT INI
+------------------
+- Virtual environment: READY (venv/ dengan semua dependency terinstal)
+- Scraper: HYBRID FUNCTIONAL (Google News + Twitter via Apify)
+- Kredensial: READY (.env file digunakan dengan aman)
+- NER Pipeline: FIXED (pakai slow tokenizer + CPU, mendukung title_or_text)
+- Sentiment Pipeline: FIXED (force CPU, hindari MPS Apple Silicon)
+- Dashboard UI: RUNNING (v2.0 dengan Source Chart dan 4 kolom Metric)
+- Model caching: IMPLEMENTED (lazy load + failure sentinel)
+
+8. CARA MENJALANKAN
+-------------------
+cd "/Users/zahriramadhan/Documents/GitHub/Sistem Monitoring Keberdampakan Alumni UNAIR"
+source venv/bin/activate
+streamlit run app.py --server.headless true
+# Buka http://localhost:8501 di browser
+# Klik tombol "Fetch Latest Data" di sidebar
+
+9. POTENSI PENGEMBANGAN SELANJUTNYA
+------------------------------------
+1. Database persisten (SQLite/PostgreSQL) untuk simpan data historis
+2. Scheduling otomatis (cron job) untuk scraping berkala
+3. Export data ke CSV/Excel dari dashboard
+4. Filter dan search berdasarkan sentimen, nama alumni, atau rentang tanggal
+5. Trend analysis dengan line chart sentimen dari waktu ke waktu
+6. Upgrade Python ke 3.10+ untuk akses spaCy NER yang lebih akurat
+7. Deployment ke Streamlit Cloud, Railway, atau server kampus
+8. Ekspansi keyword (nama fakultas, program studi, dll)
+
+================================================================================

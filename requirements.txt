@@ -1,0 +1,30 @@
+# ==============================================================================
+# Sistem Monitoring Keberdampakan Alumni UNAIR
+# Media Monitoring & Sentiment Analysis Dashboard — MVP v2.0 (Hybrid)
+# ==============================================================================
+# Compatible with Python 3.9+
+
+# --- Web Dashboard ---
+streamlit>=1.35.0,<2.0.0
+
+# --- Data Manipulation ---
+pandas>=2.0.0,<2.3.0
+
+# --- News Scraping ---
+GoogleNews>=1.6.14
+
+# --- Social Media Scraping (Twitter/X via Apify) ---
+apify-client>=1.6.0
+python-dotenv>=1.0.0
+
+# --- NLP: Sentiment Analysis & NER (Transformer-based) ---
+# spaCy is optional — the NLP module falls back to HuggingFace NER
+# if spaCy is not installed. To install spaCy on Python 3.9:
+#   pip install spacy==3.7.6
+#   python3 -m spacy download xx_ent_wiki_sm
+transformers>=4.38.0,<5.0.0
+torch>=2.1.0,<2.5.0
+sentencepiece>=0.2.0
+
+# --- Visualization ---
+plotly>=5.18.0,<6.0.0
