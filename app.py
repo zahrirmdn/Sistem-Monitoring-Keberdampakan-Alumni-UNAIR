@@ -160,7 +160,7 @@ with st.sidebar:
     st.markdown(
         "**Tech Stack**\n"
         "- GoogleNews scraper\n"
-        "- Twitter/X via Apify\n"
+        "- Twitter/X via Tweet Harvest\n"
         "- spaCy / HuggingFace NER\n"
         "- IndoRoBERTa Sentiment\n"
         "- Plotly visualisations"
@@ -327,8 +327,7 @@ with col_src_detail:
         )
     if twitter_count == 0:
         st.caption(
-            "💡 Twitter/X data not available. "
-            "Set `APIFY_API_TOKEN` in `.env` to enable."
+            "💡 Setup `TWITTER_AUTH_TOKEN` in `.env` to enable full social media tracking."
         )
 
 st.markdown("---")

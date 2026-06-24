@@ -268,14 +268,13 @@ class TwitterScraper:
             
             # We don't check result.returncode here because Tweet Harvest sometimes returns non-zero even on success.
             # Instead, we just check if the CSV file was created.
-            if result.returncode != 0 and not os.path.exists(os.path.join("tweets-data", filename)):
+            csv_path = os.path.join("tweets-data", filename)
+            if result.returncode != 0 and not os.path.exists(csv_path):
                 logger.error("Tweet Harvest failed. Error: %s", result.stderr)
                 return _EMPTY_DF.copy()
 
             # ----- Locate the output CSV ------------------------------------
             # Tweet Harvest creates a directory `tweets-data/` in the CWD
-            csv_path = os.path.join("tweets-data", filename)
-            
             if not os.path.exists(csv_path):
                 logger.warning("Twitter scraper: Output CSV not found at %s. Scraper might have returned 0 results.", csv_path)
                 return _EMPTY_DF.copy()
@@ -349,30 +348,15 @@ class TwitterScraper:
 # 3. HYBRID FETCHER — combines News + Twitter
 # ===========================================================================
 
-def fetch_hybrid_data(
-    period: str = "7d",
-    max_news: int = 50,
-    max_tweets: int = 50,
-) -> pd.DataFrame:
-    """Run BOTH scrapers and return a single, unified DataFrame.
-
-    This is the main entry point for the dashboard.  It always returns
-    at least the Google News data.  Twitter data is appended if the
-    Apify token is configured and the API call succeeds.
-
-    Parameters
-    ----------
-    period : str
-        Time window for Google News (e.g., ``"7d"``, ``"30d"``).
-    max_news : int
-        Max articles per keyword from Google News.
-    max_tweets : int
-        Max tweets to fetch from Twitter.
+def fetch_hybrid_data(period: str = "7d", max_items_per_source: int = 50) -> pd.DataFrame:
+    """
+    Fetch data from Google News and Twitter/X, then concatenate.
 
     Returns
     -------
     pd.DataFrame
-        Columns: ``title_or_text``, ``date``, ``source``, ``link``.
+        Unified DataFrame with columns:
+        ['title_or_text', 'date', 'source', 'link']
     """
     frames: List[pd.DataFrame] = []
 
@@ -380,7 +364,7 @@ def fetch_hybrid_data(
     logger.info("=" * 60)
     logger.info("PHASE 1/2: Fetching Google News …")
     logger.info("=" * 60)
-    news_scraper = NewsScraper(period=period, max_results=max_news)
+    news_scraper = NewsScraper(period=period, max_results=max_items_per_source)
     news_df = news_scraper.fetch()
     if not news_df.empty:
         frames.append(news_df)
@@ -389,7 +373,7 @@ def fetch_hybrid_data(
     logger.info("=" * 60)
     logger.info("PHASE 2/2: Fetching Twitter / X …")
     logger.info("=" * 60)
-    twitter_scraper = TwitterScraper(max_tweets=max_tweets)
+    twitter_scraper = TwitterScraper(max_tweets=max_items_per_source)
     twitter_df = twitter_scraper.fetch()
     if not twitter_df.empty:
         frames.append(twitter_df)
@@ -414,6 +398,7 @@ def fetch_hybrid_data(
     )
 
     return combined
+
 
 
 # ---------------------------------------------------------------------------

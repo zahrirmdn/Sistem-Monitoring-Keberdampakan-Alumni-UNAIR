@@ -8,7 +8,7 @@ Tanggal: 24 Juni 2026
 --------------------
 Project ini adalah dashboard berbasis web untuk memonitor kehadiran alumni
 Universitas Airlangga (UNAIR) di media berita Indonesia dan media sosial (X/Twitter).
-Sistem melakukan scraping (Hybrid) dari Google News dan Twitter via Apify,
+Sistem melakukan scraping (Hybrid) dari Google News dan Twitter via Tweet Harvest (Node.js),
 mengekstrak nama-nama alumni yang disebut menggunakan Named Entity Recognition (NER),
 lalu mengklasifikasi sentimen setiap berita/cuitan (Positif, Netral, atau Negatif).
 Hasilnya ditampilkan dalam dashboard interaktif Streamlit dengan chart dan tabel.
@@ -19,7 +19,7 @@ Hasilnya ditampilkan dalam dashboard interaktif Streamlit dengan chart dan tabel
 - Streamlit >= 1.35.0 (web dashboard)
 - Pandas >= 2.0.0 (manipulasi data)
 - GoogleNews >= 1.6.14 (scraping berita)
-- apify-client >= 1.6.0 (scraping Twitter/X)
+- Node.js & Tweet Harvest (scraping Twitter/X tanpa API resmi)
 - python-dotenv >= 1.0.0 (manajemen kredensial)
 - Transformers >= 4.38.0 (HuggingFace NER & Sentiment model)
 - PyTorch >= 2.1.0 (backend deep learning)
@@ -32,9 +32,9 @@ Hasilnya ditampilkan dalam dashboard interaktif Streamlit dengan chart dan tabel
 Sistem Monitoring Keberdampakan Alumni UNAIR/
 ├── venv/                  -> Python virtual environment
 ├── requirements.txt       -> Daftar dependency
-├── .env                   -> File kredensial (APIFY_API_TOKEN)
+├── .env                   -> File kredensial (TWITTER_AUTH_TOKEN)
 ├── scraper.py             -> Modul scraping Google News & Twitter/X (Hybrid)
-├── nlp_processor.py       -> Modul NLP (NER + Sentiment Analysis)
+├── nlp_processor.py       -> Modul NLP (NER + Sentiment + Blacklist Filter)
 ├── app.py                 -> Dashboard Streamlit (entry point)
 └── LAPORAN_PROJECT.txt    -> File ini
 
@@ -42,13 +42,14 @@ Sistem Monitoring Keberdampakan Alumni UNAIR/
 ---------------
 
 4.1 scraper.py (Data Pulling Module)
-- Class: NewsScraper & TwitterScraper (menggunakan api-ninja/x-twitter-advanced-search)
+- Class: NewsScraper & TwitterScraper (via npx tweet-harvest subprocess)
 - Fungsi Utama: fetch_hybrid_data() menggabungkan hasil News dan Twitter
 - Keywords target: "Alumni UNAIR" dan "Lulusan Universitas Airlangga"
 - Output: pandas DataFrame schema terpadu (title_or_text, date, source, link)
 - Fitur: 
-  • Fallback/Graceful degradation: Jika .env (APIFY_API_TOKEN) kosong, 
+  • Fallback/Graceful degradation: Jika .env (TWITTER_AUTH_TOKEN) kosong, 
     sistem hanya mengambil data dari Google News tanpa crash.
+  • Subprocess Execution: Memanggil Node.js CLI secara otomatis dan memproses file CSV sementara.
   • Deduplikasi otomatis dari setiap source.
 
 4.2 nlp_processor.py (NLP Module)
@@ -60,6 +61,8 @@ Named Entity Recognition (NER):
 - Entity target: PER (Person)
 - Tokenizer menggunakan use_fast=False (workaround bug transformers >= 4.45)
 - Device: CPU (device=-1), menghindari bug MPS Apple Silicon
+- Fitur Blacklist: Memfilter tokoh nasional populer (Jokowi, Prabowo, dll) 
+  agar tidak salah dideteksi sebagai alumni UNAIR.
 
 Sentiment Analysis:
 - Model: w11wo/indonesian-roberta-base-sentiment-classifier (IndoRoBERTa)
@@ -88,7 +91,7 @@ Optimasi:
 
 5. ALUR DATA (PIPELINE)
 ------------------------
-(Google News API + Apify Twitter API) --> scraper.py (fetch hybrid)
+(Google News API + Tweet Harvest CLI) --> scraper.py (fetch hybrid)
     --> pandas DataFrame (title_or_text, date, source, link)
         --> nlp_processor.py
             --> NER: extract nama alumni dari teks (HuggingFace XLM-RoBERTa)
@@ -123,12 +126,35 @@ Bug 5: Error spam di log (retry setiap artikel)
 - Fix: tambah sentinel _FAILED untuk cache kegagalan secara permanen,
   sehingga hanya log error sekali lalu skip
 
+Bug 6: Batas Kuota Apify Habis & Kesalahan Ekstraksi NER
+- Penyebab: Twitter API pihak ketiga (Apify) mahal dan memakan free credits 
+  dengan sangat cepat. Selain itu, NER mengekstrak semua nama tokoh (seperti Jokowi) 
+  walau bukan alumni.
+- Fix:
+  1. Migrasi scraper X/Twitter dari Apify ke Tweet Harvest (menggunakan cookies auth_token 
+     secara lokal via Node.js CLI) sehingga 100% gratis.
+  2. Implementasi 'Blacklist Filter' pada NER untuk mengabaikan nama-nama 
+     tokoh publik nasional yang sering muncul di berita.
+
+Bug 7: Kendala Eksperimen Scraping Instagram (Checkpoint & IP Block)
+- Penyebab: Meta/Instagram memiliki sistem anti-bot yang sangat ketat. 
+  Eksperimen menggunakan library `instaloader` (berbasis login akun dummy) selalu 
+  terkena "Checkpoint required" atau "LoginException". Instagram dapat mendeteksi
+  aktivitas otomatis (script Python) dan langsung menggembok akun dummy tersebut
+  untuk meminta verifikasi manual (2FA/OTP/Wajah).
+- Fix: Memutuskan untuk membatalkan (revert) fitur Instagram pada tahap MVP ini.
+  Mengambil data dari Instagram secara gratis sangat tidak reliabel dan 
+  membutuhkan infrastruktur proxy residensial yang mahal serta manajemen
+  sesi cookie tingkat lanjut. Dashboard difokuskan kembali pada sumber 
+  yang stabil (Google News & Twitter).
+
 7. STATUS SAAT INI
 ------------------
 - Virtual environment: READY (venv/ dengan semua dependency terinstal)
-- Scraper: HYBRID FUNCTIONAL (Google News + Twitter via Apify)
-- Kredensial: READY (.env file digunakan dengan aman)
-- NER Pipeline: FIXED (pakai slow tokenizer + CPU, mendukung title_or_text)
+- Node.js Environment: READY (untuk Tweet Harvest via CLI)
+- Scraper: HYBRID FUNCTIONAL (Google News + Twitter via Tweet Harvest)
+- Kredensial: READY (TWITTER_AUTH_TOKEN digunakan dari .env)
+- NER Pipeline: FIXED (ditambah Blacklist tokoh nasional)
 - Sentiment Pipeline: FIXED (force CPU, hindari MPS Apple Silicon)
 - Dashboard UI: RUNNING (v2.0 dengan Source Chart dan 4 kolom Metric)
 - Model caching: IMPLEMENTED (lazy load + failure sentinel)
@@ -143,7 +169,9 @@ streamlit run app.py --server.headless true
 
 9. POTENSI PENGEMBANGAN SELANJUTNYA
 ------------------------------------
-1. Database persisten (SQLite/PostgreSQL) untuk simpan data historis
+1. Integrasi Database Satu Data UNAIR: Mencocokkan hasil ekstraksi NER dengan 
+   database resmi alumni untuk akurasi deteksi 100%.
+2. Database persisten (SQLite/PostgreSQL) untuk simpan data historis
 2. Scheduling otomatis (cron job) untuk scraping berkala
 3. Export data ke CSV/Excel dari dashboard
 4. Filter dan search berdasarkan sentimen, nama alumni, atau rentang tanggal
