@@ -1,30 +1,24 @@
 """
 app.py — Streamlit Dashboard (Hybrid: News + Twitter/X)
 =========================================================
-Interactive dashboard for monitoring UNAIR alumni media presence
-across Google News AND Twitter/X.
-
-Sections
---------
-  1. Key Metrics          — total items, unique alumni, dominant sentiment
-  2. Data Source Split     — pie chart: News vs X/Twitter
-  3. Alumni Leaderboard   — top-5 most mentioned alumni (bar chart)
-  4. Sentiment Distribution — Plotly donut chart
-  5. Raw Data Table       — full DataFrame with expandable rows
+Dashboard interaktif untuk monitoring kehadiran alumni UNAIR
+di media berita Indonesia dan Twitter/X.
 
 Run
 ---
-  streamlit run app.py
+ source venv/bin/activate && streamlit run app.py
 """
 
 from __future__ import annotations
 
 import logging
 from collections import Counter
+from datetime import datetime
 from itertools import chain
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 # Local modules
@@ -37,99 +31,205 @@ from nlp_processor import process_dataframe
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Page configuration — MUST be the first Streamlit call
+# Page configuration
 # ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="Monitor Keberdampakan Alumni UNAIR",
-    page_icon="🎓",
+    page_icon=None,
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+# ---------------------------------------------------------------------------
+# Session state
+# ---------------------------------------------------------------------------
+if "news_df" not in st.session_state:
+    st.session_state["news_df"] = pd.DataFrame()
+if "last_fetch" not in st.session_state:
+    st.session_state["last_fetch"] = None
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+_SENT_LABEL = {"Positive": "Positif", "Neutral": "Netral", "Negative": "Negatif"}
+_SENT_EMOJI = {"Positive": "", "Neutral": "", "Negative": ""}
+_SENT_REVERSE = {"Positif": "Positive", "Netral": "Neutral", "Negatif": "Negative"}
+
+# Plotly defaults
+_PLOTLY = dict(
+    plot_bgcolor="rgba(0,0,0,0)",
+    paper_bgcolor="rgba(0,0,0,0)",
+    font=dict(family="Inter, sans-serif", color="#e2e8f0"),
+)
+
+
 # ===========================================================================
-# Custom CSS — premium dark look with accent colours
+# CSS — All styles in ONE block. Font via @import inside <style>.
 # ===========================================================================
 st.markdown(
-    """
-    <style>
-    /* ---------- Global typography ---------- */
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-    html, body, [class*="css"] {
-        font-family: 'Inter', sans-serif;
-    }
+    """<style>
+/* === Global === */
+html, body, [class*="css"] {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Segoe UI', Roboto, sans-serif !important;
+}
+.main .block-container {
+  padding-top: 2rem !important;
+}
+h1, h2, h3, h4, h5, h6 {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif !important;
+  color: #111827 !important;
+  letter-spacing: -0.02em !important;
+}
 
-    /* ---------- Metric cards ---------- */
-    div[data-testid="stMetric"] {
-        background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-        border: 1px solid rgba(99, 102, 241, .25);
-        border-radius: 14px;
-        padding: 20px 24px;
-        box-shadow: 0 4px 24px rgba(0,0,0,.35);
-        transition: transform .2s ease, box-shadow .2s ease;
-    }
-    div[data-testid="stMetric"]:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 8px 32px rgba(99,102,241,.25);
-    }
-    div[data-testid="stMetric"] label {
-        color: #94a3b8 !important;
-        font-weight: 500;
-        letter-spacing: .03em;
-    }
-    div[data-testid="stMetric"] [data-testid="stMetricValue"] {
-        color: #e2e8f0 !important;
-        font-weight: 700;
-        font-size: 2rem !important;
-    }
+/* === Animations === */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(18px); }
+  to  { opacity: 1; transform: translateY(0); }
+}
+@keyframes gradientBorder {
+  0%  { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@keyframes float {
+  0%,100% { transform: translateY(0px); }
+  50%   { transform: translateY(-8px); }
+}
 
-    /* ---------- Sidebar ---------- */
-    section[data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #0f172a 0%, #1e1b4b 100%);
-    }
-    section[data-testid="stSidebar"] .stMarkdown h1,
-    section[data-testid="stSidebar"] .stMarkdown h2,
-    section[data-testid="stSidebar"] .stMarkdown h3 {
-        color: #c7d2fe;
-    }
-    section[data-testid="stSidebar"] .stMarkdown p,
-    section[data-testid="stSidebar"] .stMarkdown li {
-        color: #a5b4fc;
-    }
+/* === Sidebar === */
+section[data-testid="stSidebar"] {
+  background: #FFFFFF !important;
+  border-right: 1px solid #E5E7EB !important;
+}
 
-    /* ---------- Buttons ---------- */
-    .stButton > button {
-        background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-        color: white;
-        border: none;
-        border-radius: 10px;
-        padding: 0.6rem 1.6rem;
-        font-weight: 600;
-        letter-spacing: .02em;
-        transition: all .2s ease;
-    }
-    .stButton > button:hover {
-        background: linear-gradient(135deg, #818cf8 0%, #a78bfa 100%);
-        box-shadow: 0 4px 20px rgba(139,92,246,.4);
-        transform: translateY(-1px);
-    }
+/* === Buttons === */
+.stButton > button {
+  background: #4F46E5 !important;
+  color: white !important;
+  border: none !important;
+  border-radius: 8px !important;
+  padding: 0.7rem 1.8rem !important;
+  font-weight: 600 !important;
+  transition: all .2s ease !important;
+  box-shadow: 0 2px 4px rgba(79, 70, 229, 0.2) !important;
+}
+.stButton > button:hover {
+  background: #4338CA !important;
+  box-shadow: 0 4px 8px rgba(79, 70, 229, 0.3) !important;
+  transform: translateY(-2px) !important;
+}
 
-    /* ---------- Section headers ---------- */
-    .section-header {
-        background: linear-gradient(90deg, #6366f1 0%, #8b5cf6 50%, #ec4899 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        font-weight: 700;
-        margin-bottom: .25rem;
-    }
+/* === Download Button === */
+.stDownloadButton > button {
+  background: #10B981 !important;
+  color: white !important;
+  border: none !important;
+  border-radius: 8px !important;
+  font-weight: 600 !important;
+  box-shadow: 0 2px 4px rgba(16, 185, 129, 0.2) !important;
+}
+.stDownloadButton > button:hover {
+  background: #059669 !important;
+  box-shadow: 0 4px 8px rgba(16, 185, 129, 0.3) !important;
+  transform: translateY(-2px) !important;
+}
 
-    /* ---------- Divider glow ---------- */
-    hr {
-        border: none;
-        height: 1px;
-        background: linear-gradient(90deg, transparent, #6366f1, transparent);
-    }
-    </style>
-    """,
+/* === Metric cards === */
+div[data-testid="stMetric"] {
+  background: #FFFFFF !important;
+  border: 1px solid #E5E7EB !important;
+  border-radius: 12px !important;
+  padding: 20px 24px !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+  transition: all .2s ease !important;
+  animation: fadeInUp .4s ease-out both;
+}
+div[data-testid="stMetric"]:hover {
+  transform: translateY(-4px) !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08) !important;
+  border-color: #D1D5DB !important;
+}
+div[data-testid="stMetric"] label {
+  color: #6B7280 !important;
+  font-weight: 600 !important;
+  font-size: 0.78rem !important;
+  letter-spacing: .05em !important;
+  text-transform: uppercase !important;
+}
+div[data-testid="stMetric"] [data-testid="stMetricValue"] {
+  color: #111827 !important;
+  font-weight: 700 !important;
+  font-size: 1.8rem !important;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif !important;
+  letter-spacing: -0.02em !important;
+}
+
+/* === Container with border === */
+[data-testid="stVerticalBlockBorderWrapper"] {
+  background: #FFFFFF !important;
+  border: 1px solid #E5E7EB !important;
+  border-radius: 16px !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+  transition: all .2s ease !important;
+}
+[data-testid="stVerticalBlockBorderWrapper"]:hover {
+  border-color: #D1D5DB !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* === Dividers === */
+hr {
+  border: none !important;
+  height: 1px !important;
+  background: #E5E7EB !important;
+  margin: 1.5rem 0 !important;
+}
+
+/* === Selectbox / Text Input === */
+.stSelectbox > div > div,
+.stTextInput > div > div > input {
+  border-radius: 8px !important;
+  border: 1px solid #D1D5DB !important;
+  background-color: #F9FAFB !important;
+  color: #111827 !important;
+}
+.stSelectbox > div > div:focus-within,
+.stTextInput > div > div > input:focus {
+  border-color: #4F46E5 !important;
+  box-shadow: 0 0 0 1px #4F46E5 !important;
+}
+
+/* === Dataframe === */
+[data-testid="stDataFrame"] {
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  border: 1px solid #E5E7EB !important;
+}
+
+/* === Tabs === */
+.stTabs [data-baseweb="tab-list"] {
+  gap: 0px;
+  background: #F3F4F6;
+  border-radius: 10px;
+  padding: 4px;
+}
+.stTabs [data-baseweb="tab"] {
+  border-radius: 8px;
+  padding: 8px 16px;
+  color: #4B5563 !important;
+}
+.stTabs [aria-selected="true"] {
+  background: #FFFFFF !important;
+  color: #4F46E5 !important;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.1) !important;
+}
+
+/* === Scrollbar === */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #F3F4F6; }
+::-webkit-scrollbar-thumb { background: #D1D5DB; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #9CA3AF; }
+</style>""",
     unsafe_allow_html=True,
 )
 
@@ -138,322 +238,500 @@ st.markdown(
 # Sidebar
 # ===========================================================================
 with st.sidebar:
-    st.markdown("# 🎓 Alumni Monitor")
-    st.markdown(
-        "**Sistem Monitoring Keberdampakan Alumni**\n\n"
-        "Track UNAIR alumni presence across **News** and **Twitter/X**, "
-        "powered by NLP-driven sentiment analysis and named entity recognition."
-    )
+    st.markdown("# Alumni Monitor")
+    st.caption("UNIVERSITAS AIRLANGGA")
+
     st.markdown("---")
 
-    # Controls
     period = st.selectbox(
-        "📅 Time Range",
+        " Rentang Waktu",
         options=["7d", "14d", "30d"],
         index=0,
-        help="How far back to search for news articles.",
+        format_func=lambda x: {
+            "7d": "7 Hari Terakhir",
+            "14d": "14 Hari Terakhir",
+            "30d": "30 Hari Terakhir",
+        }[x],
+        help="Seberapa jauh ke belakang pencarian artikel berita.",
     )
 
-    fetch_btn = st.button("🔍  Fetch Latest Data", use_container_width=True)
+    st.markdown("")
+    fetch_btn = st.button(" Ambil Data Terbaru", use_container_width=True)
 
     st.markdown("---")
+
+    # Quick stats
+    _sdf = st.session_state["news_df"]
+    if not _sdf.empty:
+        st.markdown("##### Ringkasan Cepat")
+
+        _qs_alumni = len(set(chain.from_iterable(_sdf["mentioned_alumni"])))
+        _qs_news = len(_sdf[_sdf["source"] == "News"])
+        _qs_tw = len(_sdf[_sdf["source"] == "X/Twitter"])
+
+        st.metric("Total Item", len(_sdf))
+        st.metric("Alumni Terdeteksi", _qs_alumni)
+        st.metric("Berita | Tweet", f" {_qs_news} |  {_qs_tw}")
+
+        if st.session_state["last_fetch"]:
+            st.caption(f" Terakhir: {st.session_state['last_fetch']}")
+
+        st.markdown("---")
+
+    st.caption(" 2026 Universitas Airlangga")
+
+
+# ===========================================================================
+# HERO HEADER — using st.columns + native markdown
+# ===========================================================================
+st.markdown("")
+
+with st.container(border=True):
+    st.markdown("")
     st.markdown(
-        "**Tech Stack**\n"
-        "- GoogleNews scraper\n"
-        "- Twitter/X via Tweet Harvest\n"
-        "- spaCy / HuggingFace NER\n"
-        "- IndoRoBERTa Sentiment\n"
-        "- Plotly visualisations"
+        "<h1 style='text-align:center; font-size:2.2rem; font-weight:800; "
+        "background:linear-gradient(135deg,#4F46E5,#8B5CF6,#EC4899); "
+        "-webkit-background-clip:text; -webkit-text-fill-color:transparent; "
+        "margin-bottom:0;'>"
+        " Sistem Monitoring Keberdampakan Alumni UNAIR</h1>",
+        unsafe_allow_html=True,
     )
-    st.caption("MVP v2.0 (Hybrid) · Universitas Airlangga")
+    st.markdown(
+        "<p style='text-align:center; color:#6B7280; font-size:1rem; "
+        "line-height:1.6; margin-top:8px; margin-bottom:24px;'>"
+        "Pelacakan kehadiran alumni secara <em>real-time</em> di media berita "
+        "&amp; sosial media — didukung oleh analisis sentimen berbasis AI"
+        "</p>",
+        unsafe_allow_html=True,
+    )
 
+    # Feature badges removed
 
-# ===========================================================================
-# Main content area
-# ===========================================================================
-st.markdown(
-    '<h1 class="section-header">📊 Hybrid Media Monitoring & Sentiment Analysis</h1>',
-    unsafe_allow_html=True,
-)
-st.caption("Real-time tracking of UNAIR alumni coverage across News & Twitter/X")
-st.markdown("---")
-
-
-# ===========================================================================
-# Session state — persist data across reruns
-# ===========================================================================
-if "news_df" not in st.session_state:
-    st.session_state["news_df"] = pd.DataFrame()
+st.markdown("")
 
 
 # ===========================================================================
 # Fetch & process pipeline
 # ===========================================================================
 if fetch_btn:
-    with st.status("⏳ Hybrid pipeline running …", expanded=True) as status:
-
-        # ----- Phase 1: Scraping (News + Twitter) ---------------------------
-        st.write("🌐 Scraping Google News …")
-        st.write("🐦 Scraping Twitter / X (if configured) …")
+    with st.status(" Pipeline hybrid sedang berjalan …", expanded=True) as status:
+        st.write(" Mengambil data dari Google News …")
+        st.write(" Mengambil data dari Twitter / X (jika dikonfigurasi) …")
         df = fetch_hybrid_data(period=period)
 
         if df.empty:
-            status.update(label="⚠️ No data found.", state="error")
+            status.update(label=" Tidak ada data ditemukan.", state="error")
             st.warning(
-                "Both scrapers returned zero results. "
-                "Try a longer time range or check your internet connection."
+                "Kedua scraper tidak mengembalikan hasil. "
+                "Coba rentang waktu yang lebih lama atau periksa koneksi internet."
             )
             st.stop()
 
-        # Show source breakdown in the status
         source_counts = df["source"].value_counts().to_dict()
-        for src, count in source_counts.items():
-            st.write(f"✅ {count} items from **{src}**")
+        for src, cnt in source_counts.items():
+            st.write(f" {cnt} item dari **{src}**")
 
-        # ----- Phase 2: NLP ------------------------------------------------
-        st.write("🧠 Running NLP pipeline (NER + Sentiment) …")
+        st.write(" Menjalankan pipeline NLP (NER + Sentimen) …")
         df = process_dataframe(df)
-        st.write("✅ NLP processing complete.")
+        st.write(" Pemrosesan NLP selesai.")
 
-        status.update(label="✅ Hybrid pipeline complete!", state="complete")
+        status.update(label=" Pipeline hybrid selesai!", state="complete")
 
-    # Store in session state
     st.session_state["news_df"] = df
+    st.session_state["last_fetch"] = datetime.now().strftime("%H:%M, %d %b %Y")
 
-# Retrieve from session state for rendering
 df: pd.DataFrame = st.session_state["news_df"]
 
 
 # ===========================================================================
-# Guard: nothing to show yet
+# EMPTY STATE — Welcome Screen (native components)
 # ===========================================================================
 if df.empty:
-    st.info(
-        "👈 Click **Fetch Latest Data** in the sidebar to start monitoring.",
-        icon="ℹ️",
+    st.markdown("")
+    st.markdown("")
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # Step cards
+    s1, s2, s3 = st.columns(3)
+    with s1:
+        with st.container(border=True):
+            st.markdown(
+                "<div style='text-align:center;'>"
+                "<span style='display:inline-block; background:linear-gradient(135deg,#6366f1,#8b5cf6); "
+                "color:white; width:36px; height:36px; line-height:36px; border-radius:50%; "
+                "font-weight:700; font-size:.9rem;'>1</span>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown("##### Scraping Data")
+            st.caption(
+                "Mengambil berita & tweet terkait alumni UNAIR dari Google News dan Twitter/X"
+            )
+
+    with s2:
+        with st.container(border=True):
+            st.markdown(
+                "<div style='text-align:center;'>"
+                "<span style='display:inline-block; background:linear-gradient(135deg,#10b981,#059669); "
+                "color:white; width:36px; height:36px; line-height:36px; border-radius:50%; "
+                "font-weight:700; font-size:.9rem;'>2</span>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown("##### Analisis NLP")
+            st.caption(
+                "NER dan analisis sentimen menggunakan model AI (XLM-RoBERTa & IndoRoBERTa)"
+            )
+
+    with s3:
+        with st.container(border=True):
+            st.markdown(
+                "<div style='text-align:center;'>"
+                "<span style='display:inline-block; background:linear-gradient(135deg,#ec4899,#db2777); "
+                "color:white; width:36px; height:36px; line-height:36px; border-radius:50%; "
+                "font-weight:700; font-size:.9rem;'>3</span>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown("##### Visualisasi")
+            st.caption(
+                "Dashboard interaktif dengan chart, leaderboard, dan insight mendalam"
+            )
+
+    st.markdown("")
+    st.markdown(
+        "<p style='text-align:center; color:#64748b; font-size:.88rem;'>"
+        " Klik <b style='color:#4F46E5;'>Ambil Data Terbaru</b> di sidebar untuk mulai monitoring"
+        "</p>",
+        unsafe_allow_html=True,
     )
     st.stop()
 
 
 # ===========================================================================
-# Section 1 — Key Metrics
+# ANALYTICS
 # ===========================================================================
-st.markdown(
-    '<h2 class="section-header">🔑 Key Metrics</h2>',
-    unsafe_allow_html=True,
-)
-
-# Flatten all mentioned alumni across all rows
 all_alumni: list[str] = list(chain.from_iterable(df["mentioned_alumni"]))
 alumni_counter = Counter(all_alumni)
-
 total_items = len(df)
 total_alumni = len(alumni_counter)
 sentiment_counts = df["sentiment"].value_counts()
 dominant_sentiment = sentiment_counts.idxmax() if not sentiment_counts.empty else "N/A"
-
-# Source counts for metric cards
+dominant_emoji = _SENT_EMOJI.get(dominant_sentiment, "")
+dominant_label = _SENT_LABEL.get(dominant_sentiment, dominant_sentiment)
 news_count = len(df[df["source"] == "News"])
 twitter_count = len(df[df["source"] == "X/Twitter"])
 
-# Emoji helper for sentiment
-_SENT_EMOJI = {"Positive": "😊", "Neutral": "😐", "Negative": "😟"}
-dominant_emoji = _SENT_EMOJI.get(dominant_sentiment, "❓")
 
-col1, col2, col3, col4 = st.columns(4)
-col1.metric(label="📰 Total Items", value=total_items)
-col2.metric(label="👤 Unique Alumni", value=total_alumni)
-col3.metric(
-    label="💬 Dominant Sentiment",
-    value=f"{dominant_emoji} {dominant_sentiment}",
+# ===========================================================================
+# Section 1 — Metrik Utama
+# ===========================================================================
+st.markdown(
+    "<h2 style='background:linear-gradient(135deg,#4F46E5,#8B5CF6,#EC4899); "
+    "-webkit-background-clip:text; -webkit-text-fill-color:transparent; "
+    "font-weight:700;'> Metrik Utama</h2>",
+    unsafe_allow_html=True,
 )
-col4.metric(
-    label="📡 Sources",
-    value=f"📰 {news_count}  |  🐦 {twitter_count}",
-)
+st.caption("Ringkasan data yang telah dikumpulkan dan dianalisis")
+
+m1, m2, m3, m4 = st.columns(4)
+m1.metric(label=" Total Item", value=total_items)
+m2.metric(label=" Alumni Unik", value=total_alumni)
+m3.metric(label=" Sentimen Dominan", value=f"{dominant_emoji} {dominant_label}")
+m4.metric(label=" Sumber Data", value=f"{news_count} | {twitter_count}")
 
 st.markdown("---")
 
 
 # ===========================================================================
-# Section 2 — Data Source Distribution
+# Section 2 — Charts Side-by-Side
 # ===========================================================================
 st.markdown(
-    '<h2 class="section-header">📡 Data Source Distribution</h2>',
+    "<h2 style='background:linear-gradient(135deg,#4F46E5,#8B5CF6,#EC4899); "
+    "-webkit-background-clip:text; -webkit-text-fill-color:transparent; "
+    "font-weight:700;'> Distribusi Data</h2>",
     unsafe_allow_html=True,
 )
+st.caption("Perbandingan sumber data dan distribusi sentimen")
 
-col_src_chart, col_src_detail = st.columns([2, 1])
+ch1, ch2 = st.columns(2)
 
-with col_src_chart:
-    source_df = df["source"].value_counts().reset_index()
-    source_df.columns = ["Source", "Count"]
+with ch1:
+    with st.container(border=True):
+        st.markdown("#### Distribusi Sumber")
 
-    _SOURCE_COLORS = {
-        "News": "#3b82f6",
-        "X/Twitter": "#1d9bf0",
-    }
+        src_df = df["source"].value_counts().reset_index()
+        src_df.columns = ["Sumber", "Jumlah"]
 
-    fig_source = px.pie(
-        source_df,
-        names="Source",
-        values="Count",
-        color="Source",
-        color_discrete_map=_SOURCE_COLORS,
-        hole=0.5,
-    )
-    fig_source.update_layout(
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Inter", color="#e2e8f0"),
-        legend=dict(orientation="h", yanchor="bottom", y=-0.15, xanchor="center", x=0.5),
-        margin=dict(l=0, r=0, t=10, b=10),
-        height=300,
-    )
-    fig_source.update_traces(
-        textinfo="percent+label+value",
-        textfont_size=13,
-        marker=dict(line=dict(color="#0f172a", width=2)),
-    )
-    st.plotly_chart(fig_source, use_container_width=True)
-
-with col_src_detail:
-    st.markdown("#### Breakdown")
-    for _, row in source_df.iterrows():
-        pct = row["Count"] / total_items * 100
-        emoji = "📰" if row["Source"] == "News" else "🐦"
-        st.markdown(
-            f"**{emoji} {row['Source']}**: {row['Count']} items ({pct:.1f}%)"
+        fig_src = px.pie(
+            src_df,
+            names="Sumber",
+            values="Jumlah",
+            color="Sumber",
+            color_discrete_map={"News": "#3b82f6", "X/Twitter": "#06b6d4"},
+            hole=0.55,
         )
-    if twitter_count == 0:
-        st.caption(
-            "💡 Setup `TWITTER_AUTH_TOKEN` in `.env` to enable full social media tracking."
+        fig_src.update_layout(
+            **_PLOTLY,
+            legend=dict(
+                orientation="h", yanchor="bottom", y=-0.2, xanchor="center", x=0.5
+            ),
+            margin=dict(l=10, r=10, t=10, b=10),
+            height=320,
         )
+        fig_src.update_traces(
+            textinfo="percent+label+value",
+            textfont_size=12,
+            marker=dict(line=dict(color="#FFFFFF", width=2)),
+            hovertemplate="<b>%{label}</b><br>Jumlah: %{value}<br>%{percent}<extra></extra>",
+        )
+        st.plotly_chart(fig_src, use_container_width=True)
+
+        for _, r in src_df.iterrows():
+            pct = r["Jumlah"] / total_items * 100
+            ico = "" if r["Sumber"] == "News" else ""
+            st.caption(f"{ico} **{r['Sumber']}**: {r['Jumlah']} item ({pct:.1f}%)")
+
+        if twitter_count == 0:
+            st.caption(
+                " Atur `TWITTER_AUTH_TOKEN` di `.env` untuk pelacakan sosial media."
+            )
+
+with ch2:
+    with st.container(border=True):
+        st.markdown("#### Distribusi Sentimen")
+
+        sent_df = sentiment_counts.reset_index()
+        sent_df.columns = ["Sentimen", "Jumlah"]
+        sent_df["Sentimen"] = sent_df["Sentimen"].map(lambda x: _SENT_LABEL.get(x, x))
+
+        fig_sent = px.pie(
+            sent_df,
+            names="Sentimen",
+            values="Jumlah",
+            color="Sentimen",
+            color_discrete_map={
+                "Positif": "#10b981",
+                "Netral": "#f59e0b",
+                "Negatif": "#f43f5e",
+                "Unknown": "#64748b",
+            },
+            hole=0.55,
+        )
+        fig_sent.update_layout(
+            **_PLOTLY,
+            legend=dict(
+                orientation="h", yanchor="bottom", y=-0.2, xanchor="center", x=0.5
+            ),
+            margin=dict(l=10, r=10, t=10, b=10),
+            height=320,
+        )
+        fig_sent.update_traces(
+            textinfo="percent+label",
+            textfont_size=12,
+            marker=dict(line=dict(color="#FFFFFF", width=2)),
+            hovertemplate="<b>%{label}</b><br>Jumlah: %{value}<br>%{percent}<extra></extra>",
+        )
+        st.plotly_chart(fig_sent, use_container_width=True)
+
+        for _, r in sent_df.iterrows():
+            pct = r["Jumlah"] / total_items * 100
+            ico = {"Positif": "", "Netral": "", "Negatif": ""}.get(r["Sentimen"], "")
+            st.caption(f"{ico} **{r['Sentimen']}**: {r['Jumlah']} item ({pct:.1f}%)")
 
 st.markdown("---")
 
 
 # ===========================================================================
-# Section 3 — Alumni Leaderboard (top 5)
+# Section 3 — Papan Peringkat Alumni
 # ===========================================================================
 st.markdown(
-    '<h2 class="section-header">🏆 Alumni Leaderboard</h2>',
+    "<h2 style='background:linear-gradient(135deg,#4F46E5,#8B5CF6,#EC4899); "
+    "-webkit-background-clip:text; -webkit-text-fill-color:transparent; "
+    "font-weight:700;'> Papan Peringkat Alumni</h2>",
     unsafe_allow_html=True,
 )
+st.caption("Top 5 alumni paling sering disebutkan di media")
 
 if alumni_counter:
     top5 = alumni_counter.most_common(5)
-    top5_df = pd.DataFrame(top5, columns=["Alumni Name", "Mentions"])
+    top5_df = pd.DataFrame(top5, columns=["Nama Alumni", "Sebutan"])
 
-    fig_bar = px.bar(
-        top5_df,
-        x="Mentions",
-        y="Alumni Name",
-        orientation="h",
-        color="Mentions",
-        color_continuous_scale=["#6366f1", "#a78bfa", "#ec4899"],
-        text="Mentions",
-    )
-    fig_bar.update_layout(
-        yaxis=dict(autorange="reversed"),
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Inter", color="#e2e8f0"),
-        coloraxis_showscale=False,
-        margin=dict(l=0, r=20, t=10, b=10),
-        height=320,
-    )
-    fig_bar.update_traces(
-        textposition="outside",
-        marker_line_width=0,
-    )
-    st.plotly_chart(fig_bar, use_container_width=True)
+    _MEDALS = ["", "", "", "4.", "5."]
+    top5_df["Label"] = [
+        (
+            f"{_MEDALS[i]} {row['Nama Alumni']}"
+            if i < len(_MEDALS)
+            else f"{i+1}. {row['Nama Alumni']}"
+        )
+        for i, (_, row) in enumerate(top5_df.iterrows())
+    ]
+
+    with st.container(border=True):
+        fig_bar = px.bar(
+            top5_df,
+            x="Sebutan",
+            y="Label",
+            orientation="h",
+            color="Sebutan",
+            color_continuous_scale=["#6366f1", "#a78bfa", "#ec4899"],
+            text="Sebutan",
+        )
+        fig_bar.update_layout(
+            **_PLOTLY,
+            yaxis=dict(autorange="reversed"),
+            coloraxis_showscale=False,
+            height=340,
+            margin=dict(l=10, r=40, t=10, b=10),
+        )
+        fig_bar.update_traces(
+            textposition="outside",
+            marker_line_width=0,
+            hovertemplate="<b>%{y}</b><br>Disebutkan: %{x} kali<extra></extra>",
+        )
+        st.plotly_chart(fig_bar, use_container_width=True)
 else:
-    st.info("No alumni names were detected in the current batch of data.")
+    st.info(" Tidak ada nama alumni yang terdeteksi dalam batch data saat ini.")
 
 st.markdown("---")
 
 
 # ===========================================================================
-# Section 4 — Sentiment Distribution (pie chart)
+# Section 4 — Sentimen per Sumber (Grouped Bar)
 # ===========================================================================
 st.markdown(
-    '<h2 class="section-header">📈 Sentiment Distribution</h2>',
+    "<h2 style='background:linear-gradient(135deg,#4F46E5,#8B5CF6,#EC4899); "
+    "-webkit-background-clip:text; -webkit-text-fill-color:transparent; "
+    "font-weight:700;'> Sentimen per Sumber</h2>",
     unsafe_allow_html=True,
 )
+st.caption("Perbandingan distribusi sentimen antara media berita dan sosial media")
 
-# Build a small DataFrame for Plotly
-sent_df = sentiment_counts.reset_index()
-sent_df.columns = ["Sentiment", "Count"]
+df_ct = df.copy()
+df_ct["sentimen_label"] = df_ct["sentiment"].map(lambda x: _SENT_LABEL.get(x, x))
+cross = pd.crosstab(df_ct["source"], df_ct["sentimen_label"])
+for c in ["Positif", "Netral", "Negatif"]:
+    if c not in cross.columns:
+        cross[c] = 0
 
-# Colour scheme
-_SENT_COLORS = {
-    "Positive": "#22c55e",
-    "Neutral": "#6366f1",
-    "Negative": "#ef4444",
-    "Unknown": "#64748b",
-}
+_SBS = {"Positif": "#10b981", "Netral": "#f59e0b", "Negatif": "#f43f5e"}
 
-fig_pie = px.pie(
-    sent_df,
-    names="Sentiment",
-    values="Count",
-    color="Sentiment",
-    color_discrete_map=_SENT_COLORS,
-    hole=0.45,
-)
-fig_pie.update_layout(
-    plot_bgcolor="rgba(0,0,0,0)",
-    paper_bgcolor="rgba(0,0,0,0)",
-    font=dict(family="Inter", color="#e2e8f0"),
-    legend=dict(orientation="h", yanchor="bottom", y=-0.15, xanchor="center", x=0.5),
-    margin=dict(l=0, r=0, t=10, b=10),
-    height=380,
-)
-fig_pie.update_traces(
-    textinfo="percent+label",
-    textfont_size=13,
-    marker=dict(line=dict(color="#0f172a", width=2)),
-)
-st.plotly_chart(fig_pie, use_container_width=True)
+with st.container(border=True):
+    fig_grp = go.Figure()
+    for s in ["Positif", "Netral", "Negatif"]:
+        if s in cross.columns:
+            fig_grp.add_trace(
+                go.Bar(
+                    name=s,
+                    x=cross.index,
+                    y=cross[s],
+                    marker_color=_SBS.get(s, "#64748b"),
+                    text=cross[s],
+                    textposition="outside",
+                    hovertemplate=f"<b>%{{x}}</b><br>{s}: %{{y}}<extra></extra>",
+                )
+            )
+
+    fig_grp.update_layout(
+        **_PLOTLY,
+        barmode="group",
+        height=370,
+        legend=dict(
+            orientation="h", yanchor="bottom", y=-0.22, xanchor="center", x=0.5
+        ),
+        margin=dict(l=10, r=10, t=10, b=10),
+        xaxis_title=None,
+        yaxis_title="Jumlah",
+    )
+    st.plotly_chart(fig_grp, use_container_width=True)
 
 st.markdown("---")
 
 
 # ===========================================================================
-# Section 5 — Raw Data Table
+# Section 5 — Data Explorer
 # ===========================================================================
 st.markdown(
-    '<h2 class="section-header">📋 Raw Data</h2>',
+    "<h2 style='background:linear-gradient(135deg,#4F46E5,#8B5CF6,#EC4899); "
+    "-webkit-background-clip:text; -webkit-text-fill-color:transparent; "
+    "font-weight:700;'> Data Explorer</h2>",
     unsafe_allow_html=True,
 )
+st.caption("Jelajahi, filter, dan ekspor data yang telah dikumpulkan")
 
-# Make the alumni list column display-friendly
-display_df = df.copy()
-display_df["mentioned_alumni"] = display_df["mentioned_alumni"].apply(
+# Filter bar
+fc1, fc2, fc3 = st.columns([3, 1, 1])
+with fc1:
+    search_q = st.text_input(
+        " Cari",
+        placeholder="Ketik untuk mencari dalam konten …",
+        label_visibility="collapsed",
+    )
+with fc2:
+    sent_filter = st.selectbox(" Sentimen", ["Semua", "Positif", "Netral", "Negatif"])
+with fc3:
+    src_filter = st.selectbox(
+        " Sumber", ["Semua"] + sorted(df["source"].unique().tolist())
+    )
+
+# Apply filters
+disp = df.copy()
+if search_q:
+    disp = disp[disp["title_or_text"].str.contains(search_q, case=False, na=False)]
+if sent_filter != "Semua":
+    disp = disp[disp["sentiment"] == _SENT_REVERSE.get(sent_filter, sent_filter)]
+if src_filter != "Semua":
+    disp = disp[disp["source"] == src_filter]
+
+disp = disp.copy()
+disp["mentioned_alumni"] = disp["mentioned_alumni"].apply(
     lambda lst: ", ".join(lst) if lst else "—"
 )
+disp["sentiment"] = disp["sentiment"].map(lambda x: _SENT_LABEL.get(x, x))
+
+st.caption(f" Menampilkan **{len(disp)}** dari **{len(df)}** item")
 
 st.dataframe(
-    display_df,
+    disp,
     use_container_width=True,
     height=460,
     column_config={
-        "title_or_text": st.column_config.TextColumn("📝 Content", width="large"),
-        "date": st.column_config.TextColumn("📅 Date", width="small"),
-        "source": st.column_config.TextColumn("📡 Source", width="small"),
-        "link": st.column_config.LinkColumn("🔗 Link", width="medium"),
-        "mentioned_alumni": st.column_config.TextColumn("👤 Alumni", width="medium"),
-        "sentiment": st.column_config.TextColumn("💬 Sentiment", width="small"),
+        "title_or_text": st.column_config.TextColumn(" Konten", width="large"),
+        "date": st.column_config.TextColumn(" Tanggal", width="small"),
+        "source": st.column_config.TextColumn(" Sumber", width="small"),
+        "link": st.column_config.LinkColumn(" Tautan", width="medium"),
+        "mentioned_alumni": st.column_config.TextColumn(" Alumni", width="medium"),
+        "sentiment": st.column_config.TextColumn(" Sentimen", width="small"),
     },
 )
 
-# ---------------------------------------------------------------------------
-# Footer
-# ---------------------------------------------------------------------------
-st.markdown("---")
-st.caption(
-    "🎓 Sistem Monitoring Keberdampakan Alumni UNAIR · "
-    "Built with Streamlit, GoogleNews, Apify, HuggingFace Transformers & Plotly · "
-    "MVP v2.0 (Hybrid)"
+# Export
+csv_bytes = disp.to_csv(index=False).encode("utf-8")
+st.download_button(
+    label=" Unduh CSV",
+    data=csv_bytes,
+    file_name=f"alumni_monitoring_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+    mime="text/csv",
 )
+
+
+# ===========================================================================
+# FOOTER
+# ===========================================================================
+st.markdown("---")
+st.markdown("")
+
+f1, f2, f3 = st.columns([1, 3, 1])
+with f2:
+    with st.container(border=True):
+        st.markdown(
+            "<div style='text-align:center;'>"
+            "<div style='font-weight:700; font-size:.95rem; margin-bottom:4px;'>"
+            " Sistem Monitoring Keberdampakan Alumni UNAIR</div>"
+            "<div style='color:#64748b; font-size:.78rem; line-height:1.5;'>"
+            "Dibangun dengan Streamlit · Plotly · HuggingFace Transformers<br>"
+            " 2026 Universitas Airlangga</div>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
